@@ -55,6 +55,9 @@ func createXrayInstance(config string, deferObservatory bool) (*core.Instance, e
 	if err != nil {
 		return nil, err
 	}
+	if err := protectVlessWSMux(built); err != nil {
+		return nil, err
+	}
 	if deferObservatory {
 		deferBurstObservatory(built)
 	}
