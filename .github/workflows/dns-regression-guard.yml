@@ -41,3 +41,13 @@ jobs:
         run: |
           go test -c -o "$RUNNER_TEMP/dnsengine.test.exe" ./internal/dnsengine
           go test -c -o "$RUNNER_TEMP/vpndns.test.exe" ./internal/vpndns
+      - name: Verify WebSocket MUX with isolated probe and Pool DNS
+        run: |
+          if ! command -v protoc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends protobuf-compiler
+          fi
+          go build -o "$RUNNER_TEMP/protoc-gen-go" google.golang.org/protobuf/cmd/protoc-gen-go
+          protoc -I gen --plugin=protoc-gen-go="$RUNNER_TEMP/protoc-gen-go" \
+            --go_out=gen --go_opt=paths=source_relative gen/libcore.proto gen/xray_hysteria2.proto
+          go test -race -tags with_quic ./internal/xray -run '^TestVlessWSMux' -count=1 -v
