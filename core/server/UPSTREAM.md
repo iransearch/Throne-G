@@ -1,5 +1,17 @@
 # Custom desktop Core upstream baseline
 
+## Windows main Pool probing
+
+For the main Healthy Round Robin selector configured with
+`http://www.gstatic.com/generate_204`, require HTTP 204 on a HEAD request.
+On failure, immediately try `http://cp.cloudflare.com/generate_204` through
+the same member. Each destination uses a separate probe socket. Existing
+connections stay open. The primary gets up to three of the five seconds,
+leaving at least two for the fallback unless the parent is cancelled.
+Report a single sample using the successful request's latency. If both
+attempts fail, the normal network and exhaustion checks still apply.
+Custom URLs and the separate AI selector keep their existing behavior.
+
 ## Windows 1.4.173
 
 The dependency baseline is [Throne Desktop 1.5.0](https://github.com/throneproj/Throne/tree/1.5.0/core)

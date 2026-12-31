@@ -899,6 +899,9 @@ func (s *AutoSelector) probe(detour adapter.Outbound) (time.Duration, error) {
 func (s *AutoSelector) probeWithContext(parent context.Context, detour adapter.Outbound) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(parent, s.probeTimeout)
 	defer cancel()
+	if s.Tag() == "proxy" && s.link == primary204URL {
+		return s.probeMember204(ctx, detour)
+	}
 	delay, err := urltest.URLTest(ctx, s.link, detour)
 	if err != nil {
 		return rttFailed, err
