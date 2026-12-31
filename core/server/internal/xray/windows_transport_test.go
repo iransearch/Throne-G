@@ -14,16 +14,29 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/app/proxyman"
-	"github.com/xtls/xray-core/common/mux"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/proxy/vless"
+	mux "github.com/xtls/xray-core/proxy/vless/multiplex"
 	"github.com/xtls/xray-core/transport/internet"
 	"github.com/xtls/xray-core/transport/internet/splithttp"
 	"golang.org/x/net/websocket"
 )
+
+func windowsMux(t *testing.T, cfg *core.Config, index int) *vless.Multiplex {
+	t.Helper()
+	v, err := cfg.Outbound[index].ProxySettings.GetInstance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := v.(interface{ GetMultiplex() *vless.Multiplex }); ok {
+		return o.GetMultiplex()
+	}
+	return nil
+}
 
 func windowsSender(t *testing.T, cfg *core.Config, index int) *proxyman.SenderConfig {
 	t.Helper()
@@ -65,7 +78,7 @@ func TestWindowsGeneratedTransport(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := windowsSender(t, cfg, 0)
-			if first.MultiplexSettings != nil {
+			if windowsMux(t, cfg, 0) != nil {
 				t.Fatal("unrequested ordinary MUX")
 			}
 			up := splitSettings(t, first.StreamSettings)
@@ -85,16 +98,16 @@ func TestWindowsGeneratedTransport(t *testing.T) {
 				if second.Xmux.GetMaxConcurrency().GetFrom() != 3 || defaults.GetMaxConcurrency().GetTo() != 0 || defaults.GetMaxConnections().GetFrom() != 3 {
 					t.Fatalf("same-CDN isolation or download defaults: %+v", defaults)
 				}
-				if windowsSender(t, cfg, 2).MultiplexSettings != nil {
+				if windowsMux(t, cfg, 2) != nil {
 					t.Fatal("XHTTP enabled regular mux")
 				}
-				ws := windowsSender(t, cfg, 3).MultiplexSettings
-				if !ws.GetEnabled() || ws.Concurrency != 13 || ws.XudpConcurrency != 4 || ws.MaxConnections != 2 || ws.MaxReuseTimes != 25 || ws.XudpMaxReuseTimes != 32 || ws.XudpProxyUDP443 != "allow" {
+				ws := windowsMux(t, cfg, 3)
+				if ws == nil || ws.MaxInnerConns != 13 || ws.XudpMaxInnerConns != 4 || ws.MaxConnections != 2 || ws.MaxReuseTimes != 25 || ws.XudpMaxReuseTimes != 32 || ws.XudpProxyUDP443 != "allow" {
 					t.Fatalf("WebSocket policy: %+v", ws)
 				}
 				explicit := windowsSender(t, cfg, 4)
-				m := explicit.MultiplexSettings
-				if !m.GetEnabled() || m.Concurrency != 8 || m.XudpConcurrency != 16 || m.MaxConnections != 0 || m.MaxReuseTimes != 1024 || m.XudpMaxReuseTimes != 1024 || m.XudpProxyUDP443 != "reject" || splitSettings(t, explicit.StreamSettings).Xmux.GetMaxConcurrency().GetFrom() != 6 {
+				m := windowsMux(t, cfg, 4)
+				if m == nil || m.MaxInnerConns != 8 || m.XudpMaxInnerConns != 16 || m.MaxConnections != 0 || m.MaxReuseTimes != 1024 || m.XudpMaxReuseTimes != 1024 || m.XudpProxyUDP443 != "reject" || splitSettings(t, explicit.StreamSettings).Xmux.GetMaxConcurrency().GetFrom() != 6 {
 					t.Fatalf("explicit XHTTP policy: %+v", m)
 				}
 			}
@@ -273,6 +286,10 @@ func TestWindowsMuxUDPWire(t *testing.T) {
 				if _, err := c.Write([]byte{i}); err != nil && tc.wantSockets != 0 {
 					t.Fatal(err)
 				}
+				// New Xray drains rejected datagrams until EOF, then reports rejection.
+				if tc.wantSockets == 0 {
+					_ = c.Close()
+				}
 				select {
 				case err := <-failures:
 					if tc.wantSockets != 0 || !strings.Contains(err.Error(), "XUDP rejected UDP/443") {
@@ -320,8 +337,8 @@ func TestWindowsMultiplexValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := windowsSender(t, cfg, 0).MultiplexSettings
-		if !m.GetEnabled() || m.XudpProxyUDP443 != policy || m.MaxReuseTimes != 1024 || m.XudpMaxReuseTimes != 1024 {
+		m := windowsMux(t, cfg, 0)
+		if m == nil || m.XudpProxyUDP443 != policy || m.MaxReuseTimes != 1024 || m.XudpMaxReuseTimes != 1024 {
 			t.Fatalf("invalid policy %+v", m)
 		}
 	}

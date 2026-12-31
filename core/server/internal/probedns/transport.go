@@ -40,7 +40,7 @@ func New(ctx context.Context, logger log.ContextLogger, tag string, options Opti
 	t := &Transport{TransportAdapter: dns.NewTransportAdapter(Type, tag, nil), scope: adapter.NewScope(ctx, logger)}
 	for i, o := range options.Servers {
 		// Literal endpoints and direct sockets avoid bootstrap DNS and proxy loops.
-		if _, err := netip.ParseAddr(o.Server); err != nil || o.Detour != "" || o.DomainResolver != nil || o.TLS == nil || !o.TLS.Enabled || o.TLS.Insecure || o.TLS.ServerName == "" {
+		if _, err := netip.ParseAddr(o.Server); err != nil || o.Detour.Tag != "" || o.DomainResolver != nil || o.TLS == nil || !o.TLS.Enabled || o.TLS.Insecure || o.TLS.ServerName == "" {
 			t.Close()
 			return nil, fmt.Errorf("https-race server %d requires a literal IP, direct routing and verified TLS/SNI", i)
 		}

@@ -5,8 +5,8 @@ import (
 	stdnet "net"
 	"time"
 
+	xdns "github.com/xtls/xray-core/app/dns/types"
 	xnet "github.com/xtls/xray-core/common/net"
-	xdns "github.com/xtls/xray-core/features/dns"
 )
 
 const fallbackOutboundDNSLookupTimeout = 5 * time.Second
@@ -18,11 +18,10 @@ const fallbackOutboundDNSLookupTimeout = 5 * time.Second
 // to the custom throne-hysteria2 outbound.
 type systemDNSClient struct{}
 
-func (*systemDNSClient) Type() interface{} { return xdns.ClientType() }
-func (*systemDNSClient) Start() error      { return nil }
-func (*systemDNSClient) Close() error      { return nil }
+func (*systemDNSClient) Start() error { return nil }
+func (*systemDNSClient) Close() error { return nil }
 
-func (*systemDNSClient) LookupIP(domain string, option xdns.IPOption) ([]xnet.IP, uint32, error) {
+func (*systemDNSClient) LookupIP(caller context.Context, domain string, option xdns.IPOption) ([]xnet.IP, uint32, error) {
 	network := "ip"
 	switch {
 	case option.IPv4Enable && !option.IPv6Enable:
@@ -31,7 +30,7 @@ func (*systemDNSClient) LookupIP(domain string, option xdns.IPOption) ([]xnet.IP
 		network = "ip6"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), fallbackOutboundDNSLookupTimeout)
+	ctx, cancel := context.WithTimeout(caller, fallbackOutboundDNSLookupTimeout)
 	defer cancel()
 	addresses, err := stdnet.DefaultResolver.LookupIP(ctx, network, domain)
 	if err != nil {

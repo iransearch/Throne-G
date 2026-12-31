@@ -1,7 +1,6 @@
 package xray
 
 import (
-	"ThroneCore/gen"
 	"context"
 	"errors"
 	"fmt"
@@ -13,13 +12,12 @@ import (
 	"testing"
 	"time"
 
+	dnsfeature "github.com/xtls/xray-core/app/dns/types"
 	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/observatory/burst"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
-	dnsfeature "github.com/xtls/xray-core/features/dns"
-	"github.com/xtls/xray-core/features/extension"
 	xinternet "github.com/xtls/xray-core/transport/internet"
 	"google.golang.org/protobuf/proto"
 
@@ -36,17 +34,12 @@ func TestDeferredObservatoryPreservesPoolOptions(t *testing.T) {
 		},
 	}
 	config := &core.Config{App: []*serial.TypedMessage{serial.ToTypedMessage(original)}}
-	deferBurstObservatory(config)
-	wrapped, err := config.App[0].GetInstance()
-	if err != nil {
-		t.Fatal(err)
+	restored, _, err := takeBurst(config)
+	if err != nil || len(config.App) != 0 {
+		t.Fatal("observer extraction", err)
 	}
-	var restored burst.Config
-	if err = proto.Unmarshal(wrapped.(*gen.XrayDeferredObservatoryConfig).GetBurstConfig(), &restored); err != nil {
-		t.Fatal(err)
-	}
-	if !proto.Equal(original, &restored) {
-		t.Fatalf("Pool options changed: got %v, want %v", &restored, original)
+	if !proto.Equal(original, restored) {
+		t.Fatalf("Pool options changed: got %v, want %v", restored, original)
 	}
 }
 
@@ -104,7 +97,7 @@ func TestPoolFirstSamplesWaitForDNSReadiness(t *testing.T) {
 	if err = instance.Start(); err != nil {
 		t.Fatal(err)
 	}
-	observer := instance.GetFeature(extension.ObservatoryType()).(extension.BurstObservatory)
+	observer := instance.Observatory.(observatory.BurstObservatory)
 	observer.Check([]string{"smart-proxy-0", "ai-proxy-1"})
 	// Model a slow box startup, longer than an early local DNS failure takes.
 	time.Sleep(100 * time.Millisecond)
@@ -173,10 +166,9 @@ type readinessDNS struct {
 	calls atomic.Int32
 }
 
-func (*readinessDNS) Type() interface{} { return dnsfeature.ClientType() }
-func (*readinessDNS) Start() error      { return nil }
-func (*readinessDNS) Close() error      { return nil }
-func (d *readinessDNS) LookupIP(string, dnsfeature.IPOption) ([]xnet.IP, uint32, error) {
+func (*readinessDNS) Start() error { return nil }
+func (*readinessDNS) Close() error { return nil }
+func (d *readinessDNS) LookupIP(context.Context, string, dnsfeature.IPOption) ([]xnet.IP, uint32, error) {
 	d.calls.Add(1)
 	if !d.ready.Load() {
 		return nil, 0, errors.New("DNS and egress are not ready")
@@ -190,10 +182,9 @@ type recordingObserver struct {
 	checks atomic.Int32
 }
 
-func (*recordingObserver) Type() interface{} { return extension.ObservatoryType() }
-func (o *recordingObserver) Start() error    { o.starts.Add(1); return nil }
-func (o *recordingObserver) Close() error    { o.closes.Add(1); return nil }
-func (o *recordingObserver) Check([]string)  { o.checks.Add(1) }
+func (o *recordingObserver) Start() error   { o.starts.Add(1); return nil }
+func (o *recordingObserver) Close() error   { o.closes.Add(1); return nil }
+func (o *recordingObserver) Check([]string) { o.checks.Add(1) }
 func (*recordingObserver) GetObservation(context.Context) (proto.Message, error) {
 	return &observatory.ObservationResult{}, nil
 }
@@ -201,7 +192,7 @@ func (*recordingObserver) GetObservation(context.Context) (proto.Message, error)
 func TestDeferredObservatoryLifecycle(t *testing.T) {
 	t.Run("failed box startup never starts probes", func(t *testing.T) {
 		underlying := &recordingObserver{}
-		o := &deferredObservatory{BurstObservatory: underlying}
+		o := &deferredObservatory{burstRunner: underlying}
 		if err := o.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +209,7 @@ func TestDeferredObservatoryLifecycle(t *testing.T) {
 	})
 	t.Run("ready is idempotent and close races safely", func(t *testing.T) {
 		underlying := &recordingObserver{}
-		o := &deferredObservatory{BurstObservatory: underlying}
+		o := &deferredObservatory{burstRunner: underlying}
 		if err := o.Start(); err != nil {
 			t.Fatal(err)
 		}

@@ -1,21 +1,35 @@
 # Custom desktop Core upstream baseline
 
-- Throne release: 1.4.0 (stable)
-- Upstream commit: 99f7ecd1e7175d0b7073333b3f4e9fc2137b918e
-- Previous upstream baseline: 1.4.0-beta.6, 4b1904e3252e4a99c25a91dbfc15b9c10fe77f1f
-- Previous custom commit: 0bc087f1a3f88b89a10bcd4e0fd7cb9421caf0d8
+## Windows 1.4.173
 
-This is a core-only port onto the existing desktop layout, not a replacement
-with the upstream application's tree.
+The dependency baseline is [Throne Desktop 1.5.0](https://github.com/throneproj/Throne/tree/1.5.0/core)
+at `b9d36f308872e0772bc337edc1c3743613ba856b`. Use Go 1.27 and regenerate
+the existing ProtoRPC bindings before compiling the desktop Core.
 
-## Windows MUX and XMUX transport update
+| Module | Version | Active Throne fork revision |
+| --- | --- | --- |
+| sing-box | v1.15.0-beta.6 | 7d5e7e22a5df |
+| Xray | 26.12.22 | 6347fce92e09 |
 
-The Builder now resolves the Xray dependency to the [local source module](../xray/IRSPEEDY.md)
-based on the pin below. Keep `core/xray` alongside `core/server`. Regenerate
-`gen/libcore.proto` bindings as usual. The running Core must return
-`irspeedy-mux-xmux-v1` in field 9 of `IsPrivilegedResponse` for Windows 1.4.170.
-Refresh all packaged architecture variants together. The existing sing-box
-version, DNS policies and Healthy Round Robin remain unchanged.
+The module replacements and checksums for both engines match the release.
+Xray now supplies per-instance VLESS and VMess multiplexing and XHTTP XMUX.
+The adapter accepts older single-server formats and preserves the custom
+Hysteria2 transport, DNS readiness gate and member-level recovery. The old
+`core/xray` source snapshot is outside the desktop module graph.
+
+Healthy Round Robin still owns the main selector. During a requested full
+sweep of an exhausted main Pool, a failed URL probe gets independent TLS
+checks through that same member. A verified member can carry traffic while
+the sweep finishes. The Windows worker decides whether to reconfigure the
+same country after validating the full sweep and the live data path.
+
+Rebuild all Windows Core slots before packaging. The required transport
+marker in field 9 is `irspeedy-mux-xmux-v1-pool-v2`. The app and build-time
+archive check both require this version. Never overwrite the replacement
+directives in the Builder. Keep the sing-box version flag and the existing
+Desktop ProtoRPC generation steps.
+
+## Historical dependency changes
 
 ## Core changes from beta.6 to 1.4.0
 

@@ -18,7 +18,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
-	xdns "github.com/xtls/xray-core/features/dns"
+	xdns "github.com/xtls/xray-core/app/dns/types"
 )
 
 type manager struct {
@@ -98,7 +98,7 @@ func TestNativeAndXrayPinnedResolver(t *testing.T) {
 			}
 			resolver := xraydns.New(func() context.Context { return ctx })
 			for _, family := range []xdns.IPOption{{IPv4Enable: true}, {IPv6Enable: true}, {IPv4Enable: true, IPv6Enable: true}} {
-				addresses, _, e := resolver.LookupIP("another-probe.invalid", family)
+				addresses, _, e := resolver.LookupIP(context.Background(), "another-probe.invalid", family)
 				if e != nil || len(addresses) == 0 {
 					t.Fatalf("Xray pin failed: %v %v", addresses, e)
 				}

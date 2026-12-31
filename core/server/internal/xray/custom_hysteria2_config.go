@@ -104,6 +104,11 @@ func prepareXrayCustomOutbounds(config string) (string, map[string]*gen.XrayHyst
 			continue
 		}
 
+		converted, err := upgradeLegacyOutbound(protocol, outbound)
+		if err != nil {
+			return "", nil, fmt.Errorf("xray outbound %d: %w", index, err)
+		}
+		changed = changed || converted
 		var settings *xrayHysteria2JSONSettings
 		stripLegacyStreamSettings := false
 		switch {

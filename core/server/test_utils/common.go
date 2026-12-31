@@ -276,22 +276,15 @@ type tunnelHandshake struct {
 // OpenVPN and OpenConnect refuse dials until their handshake completes; other tunnels hold them instead.
 func handshakeOf(endpoint adapter.Endpoint) *tunnelHandshake {
 	switch typed := endpoint.(type) {
-	case adapter.OpenVPNEndpoint:
+	case adapter.VPNEndpoint:
 		return &tunnelHandshake{
 			updated: typed.StatusUpdated,
 			snapshot: func() (string, string) {
-				status := typed.OpenVPNStatus()
-				return status.State, status.Error
+				status := typed.VPNStatus()
+				return status.State(), status.Error
 			},
 		}
-	case adapter.OpenConnectEndpoint:
-		return &tunnelHandshake{
-			updated: typed.StatusUpdated,
-			snapshot: func() (string, string) {
-				status := typed.OpenConnectStatus()
-				return status.State, status.Error
-			},
-		}
+
 	}
 	return nil
 }
@@ -303,11 +296,11 @@ func (h *tunnelHandshake) await(ctx context.Context) error {
 		updated := h.updated()
 		state, failure := h.snapshot()
 		switch state {
-		case adapter.OpenVPNStateConnected:
+		case adapter.VPNStateConnected:
 			return nil
-		case adapter.OpenVPNStateError:
+		case adapter.VPNStateError:
 			return errors.New(failure)
-		case adapter.OpenVPNStateAuthPending:
+		case adapter.VPNStateAuthPending:
 			return errors.New("waiting for authentication")
 		}
 		select {

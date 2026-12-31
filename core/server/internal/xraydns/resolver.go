@@ -15,8 +15,8 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/service"
+	dnsfeature "github.com/xtls/xray-core/app/dns/types"
 	"github.com/xtls/xray-core/common/net"
-	dnsfeature "github.com/xtls/xray-core/features/dns"
 )
 
 // Matches tags::dnsDirect in the config builder (src/configs/generate.cpp).
@@ -38,11 +38,10 @@ func New(provider BoxProvider) dnsfeature.Client {
 	return &resolver{provider: provider}
 }
 
-func (*resolver) Type() interface{} { return dnsfeature.ClientType() }
-func (*resolver) Start() error      { return nil }
-func (*resolver) Close() error      { return nil }
+func (*resolver) Start() error { return nil }
+func (*resolver) Close() error { return nil }
 
-func (r *resolver) LookupIP(domain string, option dnsfeature.IPOption) ([]net.IP, uint32, error) {
+func (r *resolver) LookupIP(caller context.Context, domain string, option dnsfeature.IPOption) ([]net.IP, uint32, error) {
 	if !option.IPv4Enable && !option.IPv6Enable {
 		// Answering would defeat the dialer's own fallback pass.
 		return nil, 0, dnsfeature.ErrEmptyResponse
@@ -55,6 +54,9 @@ func (r *resolver) LookupIP(domain string, option dnsfeature.IPOption) ([]net.IP
 	if router == nil {
 		return nil, 0, E.New("throne-dns: sing-box DNS router is not registered")
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(caller, cancel)()
 	addresses, err := router.Lookup(ctx, domain, adapter.DNSQueryOptions{
 		Transport: r.directTransport(ctx),
 		Strategy:  strategyFor(option),

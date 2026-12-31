@@ -174,7 +174,7 @@ func TestRoundRobinRetryPenalizesFailedMember(t *testing.T) {
 
 func TestExplicitTypeDefaultsAndRejectsOtherModes(t *testing.T) {
 	logger := log.NewNOPFactory().NewLogger("test")
-	out, err := NewAutoSelector(context.Background(), nil, logger, "proxy", option.AutoSelectorOutboundOptions{Outbounds: []string{"a"}, Balance: true})
+	out, err := NewAutoSelector(context.Background(), nil, logger, "proxy", option.AutoSelectorOutboundOptions{Outbounds: []option.OutboundReference{{Tag: "a"}}, Balance: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestExplicitTypeDefaultsAndRejectsOtherModes(t *testing.T) {
 	if selector.Type() != TypeAutoSelectorRoundRobin || selector.balanceMode != BalanceModeRoundRobin {
 		t.Fatal("explicit type silently used a different algorithm")
 	}
-	_, err = NewAutoSelector(context.Background(), nil, logger, "proxy", option.AutoSelectorOutboundOptions{Outbounds: []string{"a"}, BalanceMode: "rotate"})
+	_, err = NewAutoSelector(context.Background(), nil, logger, "proxy", option.AutoSelectorOutboundOptions{Outbounds: []option.OutboundReference{{Tag: "a"}}, BalanceMode: "rotate"})
 	if err == nil {
 		t.Fatal("contradictory mode accepted")
 	}

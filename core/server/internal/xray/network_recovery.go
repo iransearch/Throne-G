@@ -1,9 +1,8 @@
 package xray
 
 import (
+	"github.com/xtls/xray-core/app/proxyman/outbound"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/proxy"
 )
 
 // ResetHysteria2Member keeps listeners, DNS, routing and other members intact.
@@ -11,15 +10,15 @@ func ResetHysteria2Member(instance *core.Instance, tag string) bool {
 	if instance == nil || tag == "" {
 		return false
 	}
-	manager, ok := instance.GetFeature(outbound.ManagerType()).(outbound.Manager)
+	manager := instance.Outbound
+	if manager == nil {
+		return false
+	}
+	handler, ok := manager.GetHandler(tag).(*outbound.Handler)
 	if !ok {
 		return false
 	}
-	handler, ok := manager.GetHandler(tag).(interface{ GetOutbound() proxy.Outbound })
-	if !ok {
-		return false
-	}
-	h, ok := handler.GetOutbound().(*xrayHysteria2Outbound)
+	h, ok := handler.Proxy.(*xrayHysteria2Outbound)
 	return ok && h.resetClient()
 }
 

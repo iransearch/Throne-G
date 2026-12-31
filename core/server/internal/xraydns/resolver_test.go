@@ -9,7 +9,7 @@ import (
 	"ThroneCore/internal/boxmain"
 
 	C "github.com/sagernet/sing-box/constant"
-	dnsfeature "github.com/xtls/xray-core/features/dns"
+	dnsfeature "github.com/xtls/xray-core/app/dns/types"
 )
 
 // A rule sends every query to dns-remote, so a dns-direct answer proves the pin beat the rule chain.
@@ -54,7 +54,7 @@ func startBox(t *testing.T, config string) *boxbox.Box {
 func lookupV4(t *testing.T, box *boxbox.Box, domain string) []string {
 	t.Helper()
 	resolver := New(func() context.Context { return box.Context() })
-	ips, _, err := resolver.LookupIP(domain, dnsfeature.IPOption{IPv4Enable: true})
+	ips, _, err := resolver.LookupIP(context.Background(), domain, dnsfeature.IPOption{IPv4Enable: true})
 	if err != nil {
 		t.Fatalf("lookup %s: %v", domain, err)
 	}
@@ -82,7 +82,7 @@ func TestLookupFallsBackToRulesWithoutDNSDirect(t *testing.T) {
 // A lookup can legitimately arrive before the box exists; it must report, not panic.
 func TestLookupBeforeBoxExists(t *testing.T) {
 	resolver := New(func() context.Context { return nil })
-	if _, _, err := resolver.LookupIP("pinned.invalid", dnsfeature.IPOption{IPv4Enable: true}); err == nil {
+	if _, _, err := resolver.LookupIP(context.Background(), "pinned.invalid", dnsfeature.IPOption{IPv4Enable: true}); err == nil {
 		t.Fatal("expected an error while no box is up")
 	}
 }
@@ -90,7 +90,7 @@ func TestLookupBeforeBoxExists(t *testing.T) {
 // LookupForIPWithClient asks for neither family when the strategy and the bound local address disagree.
 func TestLookupWithNoFamilyEnabled(t *testing.T) {
 	resolver := New(func() context.Context { return startBox(t, splitAnswerConfig).Context() })
-	_, _, err := resolver.LookupIP("pinned.invalid", dnsfeature.IPOption{})
+	_, _, err := resolver.LookupIP(context.Background(), "pinned.invalid", dnsfeature.IPOption{})
 	if !errors.Is(err, dnsfeature.ErrEmptyResponse) {
 		t.Fatalf("expected ErrEmptyResponse, got %v", err)
 	}

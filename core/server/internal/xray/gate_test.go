@@ -13,8 +13,6 @@ import (
 	_ "github.com/xtls/xray-core/app/proxyman/outbound"
 	_ "github.com/xtls/xray-core/proxy/freedom"
 	_ "github.com/xtls/xray-core/proxy/socks"
-	_ "github.com/xtls/xray-core/transport/internet/tagged/taggedimpl"
-	_ "github.com/xtls/xray-core/transport/internet/tcp"
 )
 
 func TestGateLayoutRendersPortsInPlace(t *testing.T) {

@@ -47,6 +47,10 @@ type manager struct {
 	proxy *proxy
 }
 
+func (m *manager) BindReference(r option.OutboundReference, tag *string) error {
+	*tag = r.Tag
+	return nil
+}
 func (m *manager) Outbound(tag string) (adapter.Outbound, bool) { return m.proxy, tag == "proxy" }
 func (m *manager) Default() adapter.Outbound                    { return m.proxy }
 
@@ -54,7 +58,7 @@ func remote(address string) option.RemoteDNSServerOptions {
 	host, port, _ := net.SplitHostPort(address)
 	p, _ := strconv.Atoi(port)
 	o := option.RemoteDNSServerOptions{}
-	o.Server, o.ServerPort, o.Detour = host, uint16(p), "proxy"
+	o.Server, o.ServerPort, o.Detour.Tag = host, uint16(p), "proxy"
 	return o
 }
 
@@ -211,7 +215,7 @@ func TestSevenProviderOptionsKeepTLSDetourAndTimeoutValidation(t *testing.T) {
 			case "missing-sni":
 				doh.TLS.ServerName = ""
 			case "wrong-detour":
-				doh.Detour = "direct"
+				doh.Detour.Tag = "direct"
 			case "invalid-timeout":
 				options.Timeout = -1
 			}

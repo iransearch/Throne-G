@@ -127,7 +127,7 @@ func newChild(ctx context.Context, logger log.ContextLogger, tag string, o optio
 	default:
 		return nil, "", fmt.Errorf("unsupported vpn-dns-race transport: %s", o.Type)
 	}
-	if _, err := netip.ParseAddr(remote.Server); err != nil || remote.Detour == "" || remote.DomainResolver != nil {
+	if _, err := netip.ParseAddr(remote.Server); err != nil || remote.Detour.Tag == "" || remote.DomainResolver != nil {
 		return nil, "", errors.New("vpn-dns-race requires literal endpoints through a VPN detour")
 	}
 	var child adapter.DNSTransport
@@ -140,7 +140,7 @@ func newChild(ctx context.Context, logger log.ContextLogger, tag string, o optio
 	case "tcp":
 		child, err = newTCP(ctx, tag, remote)
 	}
-	return child, remote.Detour, err
+	return child, remote.Detour.Tag, err
 }
 
 func (t *Transport) all() []adapter.DNSTransport {

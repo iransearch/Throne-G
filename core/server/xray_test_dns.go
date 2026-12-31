@@ -6,8 +6,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
+	xdns "github.com/xtls/xray-core/app/dns/types"
 	xnet "github.com/xtls/xray-core/common/net"
-	xdns "github.com/xtls/xray-core/features/dns"
 )
 
 const xrayTestDNSLookupTimeout = 5 * time.Second
@@ -29,11 +29,10 @@ func newSingBoxXrayDNS(ctx context.Context, router adapter.DNSRouter) xdns.Clien
 	return &singBoxXrayDNS{ctx: ctx, router: router}
 }
 
-func (*singBoxXrayDNS) Type() interface{} { return xdns.ClientType() }
-func (*singBoxXrayDNS) Start() error      { return nil }
-func (*singBoxXrayDNS) Close() error      { return nil }
+func (*singBoxXrayDNS) Start() error { return nil }
+func (*singBoxXrayDNS) Close() error { return nil }
 
-func (r *singBoxXrayDNS) LookupIP(domain string, option xdns.IPOption) ([]xnet.IP, uint32, error) {
+func (r *singBoxXrayDNS) LookupIP(caller context.Context, domain string, option xdns.IPOption) ([]xnet.IP, uint32, error) {
 	strategy := C.DomainStrategyAsIS
 	switch {
 	case option.IPv4Enable && !option.IPv6Enable:
@@ -44,6 +43,7 @@ func (r *singBoxXrayDNS) LookupIP(domain string, option xdns.IPOption) ([]xnet.I
 
 	ctx, cancel := context.WithTimeout(r.ctx, xrayTestDNSLookupTimeout)
 	defer cancel()
+	defer context.AfterFunc(caller, cancel)()
 	addresses, err := r.router.Lookup(ctx, domain, adapter.DNSQueryOptions{
 		Strategy: strategy,
 	})

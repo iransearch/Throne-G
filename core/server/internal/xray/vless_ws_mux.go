@@ -1,73 +1,94 @@
 package xray
 
 import (
-	"ThroneCore/gen"
-	"context"
-	"errors"
-
-	"github.com/xtls/xray-core/app/proxyman"
-	"github.com/xtls/xray-core/common"
-	"github.com/xtls/xray-core/common/serial"
-	"github.com/xtls/xray-core/core"
-	vlessoutbound "github.com/xtls/xray-core/proxy/vless/outbound"
-	"github.com/xtls/xray-core/transport"
-	"github.com/xtls/xray-core/transport/internet"
-	"google.golang.org/protobuf/proto"
+	"encoding/json"
+	"fmt"
 )
 
-// Leave the stream, TLS and MUX settings on Xray's original outbound handler.
-func protectVlessWSMux(config *core.Config) error {
-	vlessType := serial.GetMessageType(&vlessoutbound.Config{})
-	for _, handler := range config.GetOutbound() {
-		settings := handler.GetProxySettings()
-		if settings.GetType() != vlessType || handler.GetSenderSettings() == nil {
-			continue
-		}
-		raw, err := handler.SenderSettings.GetInstance()
-		if err != nil {
-			return err
-		}
-		sender, ok := raw.(*proxyman.SenderConfig)
-		if !ok {
-			return errors.New("VLESS outbound has invalid sender settings")
-		}
-		mux := sender.GetMultiplexSettings()
-		// Xray treats zero as its default concurrency and negative as disabled.
-		if !mux.GetEnabled() || mux.GetConcurrency() < 0 || sender.GetStreamSettings().GetProtocolName() != "websocket" {
-			continue
-		}
-		handler.ProxySettings = serial.ToTypedMessage(&gen.XrayVlessWsMuxConfig{Outbound: settings.Value})
+// Xray 26.12 requires flat settings and ignores top-level "mux". Keep the
+// native per-instance dialer/DNS and move only the fields of legacy profiles.
+// Never discard extra servers, users or ambiguous fields to make a link fit.
+func upgradeLegacyOutbound(protocol string, out map[string]json.RawMessage) (bool, error) {
+	var key string
+	switch protocol {
+	case "vless", "vmess":
+		key = "vnext"
+	case "http", "socks", "trojan", "shadowsocks":
+		key = "servers"
+	default:
+		return false, nil
 	}
-	return nil
-}
-
-type vlessWSMux struct {
-	*vlessoutbound.Handler
-	wiring *internet.ThroneWiring
-}
-
-func (h *vlessWSMux) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
-	// Xray starts shared MUX workers on a fresh context. Keep the worker's
-	// cancellation and session metadata, restoring only the owning DNS and egress.
-	return h.Handler.Process(internet.ContextWithThroneWiring(ctx, h.wiring), link, dialer)
-}
-
-func init() {
-	common.Must(common.RegisterConfig((*gen.XrayVlessWsMuxConfig)(nil), func(ctx context.Context, config interface{}) (interface{}, error) {
-		// SetOutboundDNS and SetEgress run after core.New and can change later.
-		// Retain the instance's live wiring, never a request context or a snapshot.
-		wiring := internet.ThroneWiringFromContext(ctx)
-		if wiring == nil {
-			return nil, errors.New("VLESS WebSocket MUX requires Xray instance wiring")
+	if out["settings"] == nil {
+		return false, nil
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(out["settings"], &settings); err != nil {
+		return false, err
+	}
+	if settings == nil {
+		return false, fmt.Errorf("empty outbound settings")
+	}
+	flatten := func(name string) error {
+		var entries []map[string]json.RawMessage
+		if err := json.Unmarshal(settings[name], &entries); err != nil || len(entries) != 1 || entries[0] == nil {
+			return fmt.Errorf("expected exactly one %s entry", name)
 		}
-		var original vlessoutbound.Config
-		if err := proto.Unmarshal(config.(*gen.XrayVlessWsMuxConfig).GetOutbound(), &original); err != nil {
-			return nil, err
+		delete(settings, name)
+		for k, v := range entries[0] {
+			if _, exists := settings[k]; exists {
+				return fmt.Errorf("ambiguous %s entry", name)
+			}
+			settings[k] = v
 		}
-		handler, err := vlessoutbound.New(ctx, &original)
-		if err != nil {
-			return nil, err
+		return nil
+	}
+	changed := false
+	if settings[key] != nil {
+		if err := flatten(key); err != nil {
+			return false, err
 		}
-		return &vlessWSMux{Handler: handler, wiring: wiring}, nil
-	}))
+		if settings["users"] != nil {
+			if err := flatten("users"); err != nil {
+				return false, err
+			}
+		}
+		changed = true
+	}
+	if key == "vnext" && out["mux"] != nil {
+		var old struct {
+			Enabled         bool
+			Concurrency     int
+			XudpConcurrency int
+			XudpProxyUDP443 string
+		}
+		if err := json.Unmarshal(out["mux"], &old); err != nil {
+			return false, err
+		}
+		if settings["multiplex"] != nil {
+			return false, fmt.Errorf("conflicting multiplex settings")
+		}
+		delete(out, "mux")
+		changed = true
+		if old.Enabled {
+			if old.Concurrency == 0 {
+				old.Concurrency = 8
+			}
+			if old.XudpConcurrency == 0 {
+				old.XudpConcurrency = 16
+			}
+			settings["multiplex"], _ = json.Marshal(map[string]any{
+				"maxInnerConns":     max(0, old.Concurrency),
+				"xudpMaxInnerConns": max(0, old.XudpConcurrency),
+				"xudpProxyUDP443":   old.XudpProxyUDP443,
+			})
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	b, err := json.Marshal(settings)
+	if err == nil {
+		out["settings"] = b
+	}
+	return true, err
 }

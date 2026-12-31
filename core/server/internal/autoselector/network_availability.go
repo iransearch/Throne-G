@@ -131,6 +131,7 @@ func (s *AutoSelector) recordRecoverySuccess(result probeResult) bool {
 // Feed urgent checks in order. One goroutine per member can let slow peers
 // occupy all slots before the first working member has even started.
 func (s *AutoSelector) probeUrgentBatch(batch []string, ctx context.Context, epoch uint64) []probeResult {
+	verify := s.verifyExhaustion(epoch)
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	var resultMu sync.Mutex
@@ -154,6 +155,17 @@ func (s *AutoSelector) probeUrgentBatch(batch []string, ctx context.Context, epo
 				s.probesInFlight++
 				s.access.Unlock()
 				value, err := s.probeWithContext(ctx, detour)
+				if verify && value == rttFailed && !isLocalNetworkError(err) {
+					for _, host := range []string{"www.microsoft.com", "www.cloudflare.com"} {
+						if ctx.Err() != nil || s.networkInterfaceDown() || (s.pause != nil && s.pause.IsPaused()) {
+							break
+						}
+						value, err = memberTLS(ctx, detour, host, s.probeTimeout)
+						if value != rttFailed || isLocalNetworkError(err) {
+							break
+						}
+					}
+				}
 				s.access.Lock()
 				s.probesInFlight--
 				s.access.Unlock()
@@ -171,6 +183,8 @@ func (s *AutoSelector) probeUrgentBatch(batch []string, ctx context.Context, epo
 					if ctx.Err() != nil {
 						return
 					}
+				} else if verify {
+					s.publishVerifiedMember(result)
 				} else {
 					s.recordRecoverySuccess(result)
 				}

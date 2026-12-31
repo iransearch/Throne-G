@@ -276,3 +276,64 @@ func TestImmediateSweepPreemptsScheduledIntervalJitter(t *testing.T) {
 	})
 	waitAvailability(t, func() bool { return s.Status().MembersAlive == 3 })
 }
+
+func TestExhaustionOnlyAfterEveryProbeFailed(t *testing.T) {
+	s := availabilityFixture(t)
+	s.Adapter = outbound.NewAdapter(TypeAutoSelectorRoundRobin, "proxy", []string{N.NetworkTCP}, nil)
+	s.checkPending = true
+	s.roundsCompleted = 1
+	s.qualified = nil
+	if s.verifyExhaustion(0) {
+		t.Fatal("unprobed members")
+	}
+	for _, h := range s.members {
+		h.put(rttFailed, time.Now())
+	}
+	if !s.verifyExhaustion(0) || s.verifyExhaustion(1) {
+		t.Fatal("failure or epoch guard")
+	}
+	s.suspended = true
+	if s.verifyExhaustion(0) {
+		t.Fatal("suspended")
+	}
+	s.suspended = false
+	s.members["a"].put(22*time.Millisecond, time.Now())
+	if s.verifyExhaustion(0) {
+		t.Fatal("one fallback is still alive")
+	}
+}
+
+func TestExhaustedMemberNeedsTrustedTLS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	var active, peak atomic.Int32
+	o := &countedRecoveryOutbound{Adapter: outbound.NewAdapter("socks", "a", []string{N.NetworkTCP}, nil), address: srv.Listener.Addr().String(), active: &active, peak: &peak}
+	if v, err := memberTLS(context.Background(), o, "www.microsoft.com", time.Second); err == nil || v != rttFailed || active.Load() != 0 || o.dials.Load() != 1 {
+		t.Fatal("listener or untrusted TLS accepted, wrong route or leaked socket")
+	}
+}
+
+func TestVerifiedFallbackDoesNotWaitForSlowPeers(t *testing.T) {
+	s := availabilityFixture(t)
+	for _, h := range s.members {
+		h.put(rttFailed, time.Now())
+	}
+	s.evaluateLocked(time.Now())
+	if s.Status().MembersAlive != 0 {
+		t.Fatal("expected an exhausted pool")
+	}
+	good := probeResult{tag: "a", value: 15 * time.Millisecond, at: time.Now(), epoch: 1}
+	s.publishVerifiedMember(good)
+	if s.Status().MembersAlive != 0 {
+		t.Fatal("accepted a stale success")
+	}
+	good.epoch = 0
+	s.publishVerifiedMember(good)
+	if s.Status().MembersAlive != 1 {
+		t.Fatal("first good member stayed unavailable")
+	}
+	s.commitRound([]probeResult{good}, good.at)
+	if s.members["a"].probes != 2 {
+		t.Fatal("counted an early success twice")
+	}
+}

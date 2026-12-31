@@ -17,14 +17,17 @@ import (
 	"github.com/sagernet/sing-box/option"
 	hytransport "github.com/sagernet/sing-quic/hysteria"
 	M "github.com/sagernet/sing/common/metadata"
-	"github.com/xtls/xray-core/common"
+	"github.com/xtls/xray-core/app/proxyman/outbound"
 	xbuf "github.com/xtls/xray-core/common/buf"
 	xerrors "github.com/xtls/xray-core/common/errors"
 	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/common/task"
+	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/proxy"
-	"github.com/xtls/xray-core/transport"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/xtls/xray-core/transport/internet"
 )
 
@@ -34,12 +37,24 @@ const (
 )
 
 func init() {
-	common.Must(common.RegisterConfig((*gen.XrayHysteria2Config)(nil), func(ctx context.Context, config interface{}) (interface{}, error) {
-		return newXrayHysteria2Outbound(ctx, config.(*gen.XrayHysteria2Config))
-	}))
+	core.ProxyOutbounds[serial.GetMessageType(&gen.XrayHysteria2Config{})] = core.ProxyOutboundCreator{
+		NewConfig: func() proto.Message { return &gen.XrayHysteria2Config{} },
+		Build: func(ctx context.Context, c proto.Message) (proxy.Outbound, error) {
+			h, err := newXrayHysteria2Outbound(ctx, c.(*gen.XrayHysteria2Config))
+			if err != nil {
+				return nil, err
+			}
+			h.parent = outbound.FromContext(ctx)
+			if h.parent == nil {
+				return nil, fmt.Errorf("hysteria2: missing parent handler")
+			}
+			return h, nil
+		},
+	}
 }
 
 type xrayHysteria2Outbound struct {
+	parent *outbound.Handler
 	config *gen.XrayHysteria2Config
 
 	clientMu     sync.Mutex
@@ -304,14 +319,14 @@ func (c *xrayHysteria2ConnectedPacketConn) WriteTo(payload []byte, _ stdnet.Addr
 	return c.Write(payload)
 }
 
-func (h *xrayHysteria2Outbound) Process(ctx context.Context, link *transport.Link, dialer internet.Dialer) error {
+func (h *xrayHysteria2Outbound) Process(ctx context.Context, link *xbuf.Link) error {
 	outbounds := session.OutboundsFromContext(ctx)
 	if len(outbounds) == 0 || !outbounds[len(outbounds)-1].Target.IsValid() {
 		return xerrors.New("hysteria2 xray: target not specified")
 	}
 	ob := outbounds[len(outbounds)-1]
 	ob.Name = "hysteria2"
-	dialer.SetOutboundGateway(ctx, ob)
+	dialer := h.parent.Transport
 
 	client, err := h.getClient(ctx, dialer)
 	if err != nil {
@@ -328,7 +343,7 @@ func (h *xrayHysteria2Outbound) Process(ctx context.Context, link *transport.Lin
 	}
 }
 
-func (h *xrayHysteria2Outbound) processTCP(ctx context.Context, link *transport.Link, client hyclient.Client, target xnet.Destination) error {
+func (h *xrayHysteria2Outbound) processTCP(ctx context.Context, link *xbuf.Link, client hyclient.Client, target xnet.Destination) error {
 	conn, err := client.TCP(xrayDestinationToSing(target).String())
 	if err != nil {
 		return xerrors.New("hysteria2 xray: dial target ", target).Base(err)
@@ -353,7 +368,7 @@ func (h *xrayHysteria2Outbound) processTCP(ctx context.Context, link *transport.
 	return nil
 }
 
-func (h *xrayHysteria2Outbound) processUDP(ctx context.Context, link *transport.Link, client hyclient.Client, target xnet.Destination) error {
+func (h *xrayHysteria2Outbound) processUDP(ctx context.Context, link *xbuf.Link, client hyclient.Client, target xnet.Destination) error {
 	udpConn, err := client.UDP()
 	if err != nil {
 		return xerrors.New("hysteria2 xray: open UDP session").Base(err)

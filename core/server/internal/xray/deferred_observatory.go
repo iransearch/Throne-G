@@ -1,41 +1,96 @@
 package xray
 
 import (
-	"ThroneCore/gen"
-	"context"
 	"errors"
 	"sync"
 
+	"github.com/xtls/xray-core/app/observatory"
 	"github.com/xtls/xray-core/app/observatory/burst"
+	"github.com/xtls/xray-core/app/router"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/extension"
-	"google.golang.org/protobuf/proto"
 )
 
-// Wrap the existing observer rather than implementing another scheduler. This
-// preserves selectors, sampling, interval, statistics and leastLoad policy.
-func deferBurstObservatory(config *core.Config) {
-	burstType := serial.GetMessageType(&burst.Config{})
-	for i, app := range config.App {
-		if app.Type == burstType {
-			config.App[i] = serial.ToTypedMessage(&gen.XrayDeferredObservatoryConfig{
-				BurstConfig: app.Value,
-			})
+// Use the native observer to preserve its sampling, statistics and routing policy.
+type burstRunner interface {
+	observatory.BurstObservatory
+	common.Runnable
+}
+
+// The 1.5 runtime constructs the router with its observer. Delay construction of
+// both until the readiness gate can be installed, before starting any listeners.
+func takeBurst(config *core.Config) (*burst.Config, *router.Config, error) {
+	var b *burst.Config
+	var r *router.Config
+	burstType, routeType := serial.GetMessageType(&burst.Config{}), serial.GetMessageType(&router.Config{})
+	var keep []*serial.TypedMessage
+	for _, a := range config.App {
+		switch a.Type {
+		case burstType, routeType:
+			v, err := a.GetInstance()
+			if err != nil {
+				return nil, nil, err
+			}
+			switch cfg := v.(type) {
+			case *burst.Config:
+				if b != nil {
+					return nil, nil, errors.New("duplicate burst observer")
+				}
+				b = cfg
+			case *router.Config:
+				if r != nil {
+					return nil, nil, errors.New("duplicate router")
+				}
+				r = cfg
+			}
+		default:
+			keep = append(keep, a)
 		}
 	}
+	if b != nil {
+		config.App = keep
+	}
+	return b, r, nil
+}
+
+func newInstance(config *core.Config, deferProbes bool) (*core.Instance, error) {
+	if !deferProbes {
+		return core.New(config)
+	}
+	b, r, err := takeBurst(config)
+	if err != nil {
+		return nil, err
+	}
+	s, err := core.New(config)
+	if err != nil || b == nil {
+		return s, err
+	}
+	if s.Dispatcher == nil || s.Observatory != nil {
+		s.Close()
+		return nil, errors.New("deferred probes require a dispatcher and a single observer")
+	}
+	observer := &deferredObservatory{burstRunner: burst.New(s.Ctx, b, s.Outbound, s.Dispatcher)}
+	s.Observatory = observer
+	s.AddComponents(observer)
+	if r != nil {
+		if err = s.Router.Init(s.Ctx, r, s.DNS, s.Outbound, observer); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 type deferredObservatory struct {
-	extension.BurstObservatory
+	burstRunner
 	mu      sync.Mutex
 	started bool
 	ready   bool
 	closed  bool
 }
 
-var _ extension.BurstObservatory = (*deferredObservatory)(nil)
+var _ observatory.BurstObservatory = (*deferredObservatory)(nil)
 
 // Called by core.Instance.Start. No probes or wait goroutines are started here.
 func (o *deferredObservatory) Start() error {
@@ -57,7 +112,7 @@ func (o *deferredObservatory) startProbes() error {
 	if o.ready {
 		return nil
 	}
-	if err := o.BurstObservatory.Start(); err != nil {
+	if err := o.burstRunner.Start(); err != nil {
 		return err
 	}
 	o.ready = true
@@ -71,7 +126,7 @@ func (o *deferredObservatory) Check(tags []string) {
 	ready := o.ready && !o.closed
 	o.mu.Unlock()
 	if ready {
-		o.BurstObservatory.Check(tags)
+		o.burstRunner.Check(tags)
 	}
 }
 
@@ -82,27 +137,13 @@ func (o *deferredObservatory) Close() error {
 		return nil
 	}
 	o.closed = true
-	return o.BurstObservatory.Close()
+	return o.burstRunner.Close()
 }
 
 // No-op for configurations without a deferred burst observer.
 func StartDeferredObservatory(instance *core.Instance) error {
-	if observer, ok := instance.GetFeature(extension.ObservatoryType()).(*deferredObservatory); ok {
+	if observer, ok := instance.Observatory.(*deferredObservatory); ok {
 		return observer.startProbes()
 	}
 	return nil
-}
-
-func init() {
-	common.Must(common.RegisterConfig((*gen.XrayDeferredObservatoryConfig)(nil), func(ctx context.Context, config interface{}) (interface{}, error) {
-		var original burst.Config
-		if err := proto.Unmarshal(config.(*gen.XrayDeferredObservatoryConfig).GetBurstConfig(), &original); err != nil {
-			return nil, err
-		}
-		observer, err := burst.New(ctx, &original)
-		if err != nil {
-			return nil, err
-		}
-		return &deferredObservatory{BurstObservatory: observer}, nil
-	}))
 }

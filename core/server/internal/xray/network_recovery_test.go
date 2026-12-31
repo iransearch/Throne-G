@@ -4,8 +4,8 @@ import (
 	"ThroneCore/gen"
 	"context"
 	"errors"
-	"github.com/xtls/xray-core/features/outbound"
-	"github.com/xtls/xray-core/proxy"
+	"github.com/xtls/xray-core/app/proxyman/outbound"
+
 	"net"
 	"testing"
 	"time"
@@ -83,9 +83,9 @@ func TestNetworkResetTargetsOnlyTheNamedXrayMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer instance.Close()
-	manager := instance.GetFeature(outbound.ManagerType()).(outbound.Manager)
+	manager := instance.Outbound
 	get := func(tag string) *xrayHysteria2Outbound {
-		return manager.GetHandler(tag).(interface{ GetOutbound() proxy.Outbound }).GetOutbound().(*xrayHysteria2Outbound)
+		return manager.GetHandler(tag).(*outbound.Handler).Proxy.(*xrayHysteria2Outbound)
 	}
 	a, b := get("smart-proxy-0"), get("smart-proxy-1")
 	first, err := a.getClient(context.Background(), nil)

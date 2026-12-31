@@ -37,7 +37,7 @@ func TestProbeDNSProfile(t *testing.T) {
 		t.Fatal("provider count")
 	}
 	for i, s := range o.Servers {
-		if s.Server != ips[i] || s.TLS.ServerName != names[i] || !s.TLS.Enabled || s.TLS.Insecure || s.Detour != "" || s.DomainResolver != nil || s.Path != "/dns-query" {
+		if s.Server != ips[i] || s.TLS.ServerName != names[i] || !s.TLS.Enabled || s.TLS.Insecure || s.Detour.Tag != "" || s.DomainResolver != nil || s.Path != "/dns-query" {
 			t.Fatalf("provider %d policy changed", i)
 		}
 	}

@@ -204,9 +204,16 @@ func NewAutoSelector(ctx context.Context, router adapter.Router, logger log.Cont
 	if len(options.Outbounds) == 0 {
 		return nil, E.New("missing tags")
 	}
+	tags := make([]string, len(options.Outbounds))
+	for i, ref := range options.Outbounds {
+		if ref.Tag == "" || len(ref.Parameters) != 0 {
+			return nil, E.New("round robin requires a named outbound")
+		}
+		tags[i] = ref.Tag
+	}
 	groupCtx, cancel := context.WithCancel(ctx)
 	s := &AutoSelector{
-		Adapter:                      outbound.NewAdapter(TypeAutoSelectorRoundRobin, tag, []string{N.NetworkTCP, N.NetworkUDP}, options.Outbounds),
+		Adapter:                      outbound.NewAdapter(TypeAutoSelectorRoundRobin, tag, []string{N.NetworkTCP, N.NetworkUDP}, tags),
 		ctx:                          groupCtx,
 		cancel:                       cancel,
 		outbound:                     service.FromContext[adapter.OutboundManager](ctx),
@@ -214,7 +221,7 @@ func NewAutoSelector(ctx context.Context, router adapter.Router, logger log.Cont
 		network:                      service.FromContext[adapter.NetworkManager](ctx),
 		pause:                        service.FromContext[pause.Manager](ctx),
 		logger:                       logger,
-		tags:                         options.Outbounds,
+		tags:                         tags,
 		link:                         options.URL,
 		connectURL:                   options.ConnectivityURL,
 		interval:                     time.Duration(options.Interval),
@@ -268,8 +275,8 @@ func NewAutoSelector(ctx context.Context, router adapter.Router, logger log.Cont
 	// Silently dropped when it names a member this build no longer contains —
 	// the pool is rebuilt from a ranked list and the pinned server may simply
 	// not have made the cut this time.
-	if common.Contains(s.tags, options.Pinned) {
-		s.pinnedTag = options.Pinned
+	if common.Contains(s.tags, options.Pinned.Tag) {
+		s.pinnedTag = options.Pinned.Tag
 	}
 	s.benchOrder = append(s.benchOrder, s.tags...)
 	return s, nil

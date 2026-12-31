@@ -1,8 +1,6 @@
 package xray
 
 import (
-	"ThroneCore/gen"
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -17,7 +15,6 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/transport/internet"
 	"golang.org/x/net/websocket"
-	"google.golang.org/protobuf/proto"
 )
 
 func vlessMuxFixture(port int, network string, enabled bool, concurrency int) string {
@@ -36,13 +33,13 @@ func TestVlessWSMuxScope(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		config string
-		wrap   bool
+		want   bool
 	}{
 		{"enabled", vlessMuxFixture(443, "ws", true, 8), true},
 		{"default concurrency", vlessMuxFixture(443, "ws", true, 0), true},
 		{"disabled", vlessMuxFixture(443, "ws", false, 8), false},
 		{"negative concurrency", vlessMuxFixture(443, "ws", true, -1), false},
-		{"TCP", vlessMuxFixture(443, "raw", true, 8), false},
+		{"TCP", vlessMuxFixture(443, "raw", true, 8), true},
 		{"other protocol", `{"outbounds":[{"protocol":"freedom","streamSettings":{"network":"ws"},"mux":{"enabled":true,"concurrency":8}}]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,24 +47,9 @@ func TestVlessWSMuxScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			original := proto.Clone(config).(*core.Config)
-			if err := protectVlessWSMux(config); err != nil {
-				t.Fatal(err)
-			}
-			if tc.wrap {
-				out := config.Outbound[0]
-				msg, err := out.ProxySettings.GetInstance()
-				if err != nil {
-					t.Fatal(err)
-				}
-				wrapped, ok := msg.(*gen.XrayVlessWsMuxConfig)
-				if !ok || !bytes.Equal(wrapped.GetOutbound(), original.Outbound[0].ProxySettings.Value) {
-					t.Fatal("expected the original compiled VLESS settings inside the wrapper")
-				}
-				out.ProxySettings = original.Outbound[0].ProxySettings
-			}
-			if !proto.Equal(config, original) {
-				t.Fatal("unexpected changes outside the targeted proxy settings")
+			m := windowsMux(t, config, 0)
+			if (m != nil && m.MaxInnerConns > 0) != tc.want {
+				t.Fatalf("native mux: %v", m)
 			}
 		})
 	}
@@ -137,6 +119,28 @@ func TestVlessWSMuxUsesOwningInstanceDNS(t *testing.T) {
 		}
 		if resolvers[i].calls.Load() == 0 || other.calls.Load() != before {
 			t.Fatalf("instance %d did not use its own resolver exclusively", i)
+		}
+	}
+}
+
+func TestLegacyOutboundMigration(t *testing.T) {
+	for _, protocol := range []string{"vless", "vmess"} {
+		config := fmt.Sprintf(`{"outbounds":[{"protocol":%q,"settings":{"vnext":[{"address":"edge.invalid","port":443,"users":[{"id":"11111111-2222-4333-8444-555555555555","encryption":"none"}]}]},"mux":{"enabled":true,"concurrency":13,"xudpConcurrency":4,"xudpProxyUDP443":"allow"}}]}`, protocol)
+		cfg, err := buildXrayConfig(config)
+		if err != nil {
+			t.Fatal(protocol, err)
+		}
+		m := windowsMux(t, cfg, 0)
+		if m == nil || m.MaxInnerConns != 13 || m.XudpMaxInnerConns != 4 || m.XudpProxyUDP443 != "allow" {
+			t.Fatalf("lost legacy %s MUX: %v", protocol, m)
+		}
+	}
+	for _, raw := range []string{
+		`{"outbounds":[{"protocol":"vless","settings":{"vnext":[{},{}]}}]}`,
+		`{"outbounds":[{"protocol":"vmess","settings":{"multiplex":{"maxInnerConns":4}},"mux":{"enabled":true}}]}`,
+	} {
+		if _, _, err := prepareXrayCustomOutbounds(raw); err == nil {
+			t.Fatal("ambiguous legacy settings accepted")
 		}
 	}
 }
