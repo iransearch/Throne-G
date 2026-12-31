@@ -12,9 +12,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$ModernGoVersion = '1.26.7'
-$LegacyGoVersion = '1.26.6-1'
-$LegacyGoSha256 = 'a0fb26ae90b33dd223da09f5f4476237d65bb185acbf12e57cdaba90d32257f3'
+$ModernGoVersion = '1.27.5'
+$ModernGoSha256 = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+$LegacyGoVersion = '1.27.5-1'
+$LegacyGoSha256 = '41fe4b3a2cb85512b78b074b66f40cac5712bc1fa3b37c0cb4c9d371b9416db2'
 $ProtocVersion = '31.1'
 $ProtocGenGoVersion = 'v1.36.11'
 $ProtocGenProtoRpcVersion = 'v1.1.4'
@@ -191,6 +192,26 @@ function Set-GoEnvironment {
     New-Directory $env:GOBIN
 }
 
+function Assert-CoreToolchain([string]$GoExecutable, [string]$ExpectedVersion) {
+    Set-GoEnvironment -GoExecutable $GoExecutable -CacheSuffix 'host-tools'
+    $actual = (Invoke-Native $GoExecutable env GOVERSION | Out-String).Trim()
+    if ($actual -ne "go$ExpectedVersion") {
+        throw "Expected go$ExpectedVersion at $GoExecutable, found $actual. Check the cached toolchain."
+    }
+
+    # Let the pinned Go binary validate the selected module before generation.
+    # Use Invoke-Native so a version mismatch never triggers a proxy retry.
+    Push-Location (Join-Path $RepoRoot 'core\server')
+    try {
+        Invoke-Native $GoExecutable 'list' '-mod=readonly' '-m' | Out-Null
+    } catch {
+        throw "$actual could not load core/server/go.mod. Check the required Go version and update the builder. $_"
+    } finally {
+        Pop-Location
+    }
+    Write-Host "Verified $actual against core/server/go.mod ($GoExecutable)"
+}
+
 function Copy-SourceTree([string]$DestinationRoot) {
     Remove-BuilderDirectory $DestinationRoot
     New-Directory (Join-Path $DestinationRoot 'core')
@@ -326,7 +347,7 @@ $legacyDirectory = Join-Path $ToolchainsDirectory "go-legacy-$LegacyGoVersion"
 $protocDirectory = Join-Path $ToolsDirectory "protoc-$ProtocVersion"
 
 Write-Step 'Preparing pinned build toolchains'
-Download-File "https://go.dev/dl/go$ModernGoVersion.windows-amd64.zip" $modernArchive
+Download-File "https://go.dev/dl/go$ModernGoVersion.windows-amd64.zip" $modernArchive $ModernGoSha256
 if (-not $ModernOnly) {
     Download-File "https://github.com/thongtech/go-legacy-win7/releases/download/v$LegacyGoVersion/go-legacy-win7-$LegacyGoVersion.windows_amd64.zip" $legacyArchive $LegacyGoSha256
 }
@@ -351,8 +372,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $protocDirectory 'bin\protoc.exe')))
 $modernGo = Find-GoExecutable $modernDirectory
 if (-not $ModernOnly) { $legacyGo = Find-GoExecutable $legacyDirectory }
 $protoc = Join-Path $protocDirectory 'bin\protoc.exe'
-Invoke-Native $modernGo version
-if (-not $ModernOnly) { Invoke-Native $legacyGo version }
+Assert-CoreToolchain $modernGo $ModernGoVersion
+if (-not $ModernOnly) { Assert-CoreToolchain $legacyGo ($LegacyGoVersion.Split('-')[0]) }
 Invoke-Native $protoc --version
 
 Write-Step 'Installing pinned protobuf generators'

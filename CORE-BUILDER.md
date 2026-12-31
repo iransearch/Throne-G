@@ -82,12 +82,15 @@ setx THRONE_GO_PROXY https://your-trusted-go-proxy.example,direct
 
 ## Reproducibility and source safety
 
-- Official Go `1.26.7` builds the modern target.
-- The checksum-pinned `go-legacy-win7 1.26.6-1` toolchain builds both Windows 7 targets.
+- Official Go `1.27.5` builds the modern target.
+- The patched `go-legacy-win7 1.27.5-1` toolchain builds both Windows 7 targets.
+- Both Go archives have pinned SHA-256 checksums. The builder checks the local Go versions and loads the selected Core module in read-only mode before installing generators. A version mismatch stops the build without retrying another module proxy.
 - Protobuf and ProtoRPC sources are regenerated with pinned generator versions.
 - The official Throne `go.mod` and `go.sum` select sing-box, Xray and Gecko support; the builder adds no dependency replacements.
 - The builder copies Core sources into an isolated staging directory. It performs generation and compilation only inside that staging copy.
 - No AppVeyor service, API, or agent is used.
+
+To upgrade an existing SGuard builder from Go 1.26, replace `tools/Build-ThroneCore.ps1` with the updated script from this branch. Run `build-core.cmd --sguard` as usual. The launcher regenerates its temporary script and uses separate versioned toolchain directories. Keep the existing cache and system Go installation.
 
 For script validation without downloads or compilation:
 
