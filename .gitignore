@@ -85,6 +85,7 @@ CMakeLists.txt.user*
 /CoreBuilds
 /SGuardBuilds
 /.core-builder
+/tools/go-proxy/
 /neko*.sh
 /qtsdk
 

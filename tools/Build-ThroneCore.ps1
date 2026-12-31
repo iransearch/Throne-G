@@ -17,8 +17,8 @@ $ModernGoSha256 = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1
 $LegacyGoVersion = '1.27.5-1'
 $LegacyGoSha256 = '41fe4b3a2cb85512b78b074b66f40cac5712bc1fa3b37c0cb4c9d371b9416db2'
 $ProtocVersion = '31.1'
-$ProtocGenGoVersion = 'v1.36.11'
-$ProtocGenProtoRpcVersion = 'v1.1.4'
+$GeneratorRoot = Join-Path $PSScriptRoot 'generators'
+$script:GoProxyPrefix = ''
 $BaseTags = 'with_clash_api,with_gvisor,with_quic,with_wireguard,with_utls,with_dhcp,with_tailscale,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0'
 $script:AllowGoProxyFallback = $false
 $script:GoProxyFallbackUsed = $false
@@ -68,8 +68,8 @@ function Invoke-Go {
             throw
         }
         $script:GoProxyFallbackUsed = $true
-        $env:GOPROXY = 'https://goproxy.cn,direct'
-        Write-Warning 'The default Go module proxy failed. Retrying with https://goproxy.cn and normal go.sum verification.'
+        $env:GOPROXY = $script:GoProxyPrefix + 'https://goproxy.cn,direct'
+        Write-Warning 'Go command failed. Retrying with the alternate module proxy and normal go.sum verification.'
         Invoke-Native $GoExecutable @goArguments
     }
 }
@@ -180,6 +180,7 @@ function Set-GoEnvironment {
     $goRoot = Split-Path -Parent (Split-Path -Parent $GoExecutable)
     $env:GOROOT = $goRoot
     $env:GOTOOLCHAIN = 'local'
+    $env:GOWORK = 'off'
     $env:CGO_ENABLED = '0'
     $env:GOMODCACHE = $ModuleCache
     $env:GOCACHE = Join-Path $BuildCache $CacheSuffix
@@ -210,6 +211,17 @@ function Assert-CoreToolchain([string]$GoExecutable, [string]$ExpectedVersion) {
         Pop-Location
     }
     Write-Host "Verified $actual against core/server/go.mod ($GoExecutable)"
+}
+
+function Install-Generator([string]$GoExecutable, [string]$Module, [string]$Package) {
+    # An @version install ignores go.sum. Keep each generator's original
+    # dependency graph and use the checksums shipped with its own module.
+    Push-Location -LiteralPath (Join-Path $GeneratorRoot $Module)
+    try {
+        Invoke-Go $GoExecutable 'install' '-mod=readonly' '-buildvcs=false' $Package
+    } finally {
+        Pop-Location
+    }
 }
 
 function Copy-SourceTree([string]$DestinationRoot) {
@@ -285,11 +297,28 @@ if ($PSVersionTable.PSVersion.Major -lt 5) {
 if ($null -eq (Get-Command git.exe -ErrorAction SilentlyContinue)) {
     throw 'Git for Windows is required and must be available in PATH.'
 }
+foreach ($module in @('protobuf', 'protorpc')) {
+    foreach ($file in @('go.mod', 'go.sum')) {
+        $manifest = Join-Path $GeneratorRoot "$module\$file"
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+            throw "Missing $manifest. Extract the entire builder package including tools\generators."
+        }
+    }
+}
 if (-not [string]::IsNullOrWhiteSpace($env:THRONE_GO_PROXY)) {
     $env:GOPROXY = $env:THRONE_GO_PROXY
 } elseif ([string]::IsNullOrWhiteSpace($env:GOPROXY)) {
     $env:GOPROXY = 'https://proxy.golang.org,direct'
     $script:AllowGoProxyFallback = $true
+}
+$localProxy = Join-Path $PSScriptRoot 'go-proxy'
+if (Test-Path -LiteralPath $localProxy -PathType Container) {
+    # Leave module authentication to Go. Only a missing file falls through
+    # to the configured proxy, including on the alternate-proxy retry.
+    $uri = [Uri]::new($localProxy, [UriKind]::Absolute)
+    $script:GoProxyPrefix = $uri.AbsoluteUri.Replace(',', '%2C') + ','
+    $env:GOPROXY = $script:GoProxyPrefix + $env:GOPROXY
+    Write-Host "Using bundled Go modules first: $localProxy"
 }
 
 Write-Host 'ThroneCore one-click three-target builder' -ForegroundColor Green
@@ -378,8 +407,8 @@ Invoke-Native $protoc --version
 
 Write-Step 'Installing pinned protobuf generators'
 Set-GoEnvironment -GoExecutable $modernGo -CacheSuffix 'host-tools'
-Invoke-Go $modernGo install "google.golang.org/protobuf/cmd/protoc-gen-go@$ProtocGenGoVersion"
-Invoke-Go $modernGo install "github.com/chai2010/protorpc/protoc-gen-protorpc@$ProtocGenProtoRpcVersion"
+Install-Generator $modernGo 'protobuf' 'google.golang.org/protobuf/cmd/protoc-gen-go'
+Install-Generator $modernGo 'protorpc' 'github.com/chai2010/protorpc/protoc-gen-protorpc'
 
 Write-Step 'Preparing an isolated source copy'
 $sourceCommit = (& git.exe -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim()
@@ -400,15 +429,16 @@ Copy-SourceTree $StagingDirectory
 $serverDirectory = Join-Path $StagingDirectory 'core\server'
 $genDirectory = Join-Path $serverDirectory 'gen'
 Set-GoEnvironment -GoExecutable $modernGo -CacheSuffix 'host-tools'
-$env:PATH = "$(Split-Path -Parent $protoc);$env:PATH"
+$goPlugin = '--plugin=protoc-gen-go=' + (Join-Path $env:GOBIN 'protoc-gen-go.exe')
+$rpcPlugin = '--plugin=protoc-gen-protorpc=' + (Join-Path $env:GOBIN 'protoc-gen-protorpc.exe')
 Push-Location $genDirectory
 try {
-    Invoke-Native $protoc -I . --go_out=. --protorpc_out=. libcore.proto
+    Invoke-Native $protoc $goPlugin $rpcPlugin -I . --go_out=. --protorpc_out=. libcore.proto
     # Custom Core branches carry a second schema. Regenerate it in the staged
     # source so an older local .pb.go cannot hide newly added fields.
     if (Test-Path -LiteralPath 'xray_hysteria2.proto') {
         Write-Step 'Generating Xray Hysteria2 protobuf'
-        Invoke-Native $protoc -I . --go_out=. xray_hysteria2.proto
+        Invoke-Native $protoc $goPlugin -I . --go_out=. xray_hysteria2.proto
     }
 } finally {
     Pop-Location

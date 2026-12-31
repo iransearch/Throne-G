@@ -62,7 +62,11 @@ The original modern ThroneCore package includes `libcronet.dll`. `SHA256SUMS.txt
 3. At least 5 GB free disk space.
 4. .NET Framework 4.x only if you want to compile/use `ThroneBuilder.exe`; the console builders do not require the GUI executable.
 
-The first run downloads and caches the pinned toolchains and dependencies. Later builds reuse that cache.
+Extract the complete package before starting `build-core.cmd`. Choose option 2 for SGuard. Keep the existing `.core-builder` cache when updating.
+
+The builder checks `tools/go-proxy` first when that directory is included. This optional local module mirror contains original Go module archives and their metadata. The SGuard package includes the generator and Windows target dependencies used by its tested Core revision. Git still fetches the latest Core on each run. Missing toolchains, changed dependencies and additional GUI components can require network access.
+
+Generator versions and checksums live in separate `tools/generators/protobuf` and `tools/generators/protorpc` modules. Installing the package paths without `@version` lets Go use those checksums when the checksum service is unreachable. The Core uses its own module files. Do not disable checksum verification.
 
 ## Put the cache on another drive
 
@@ -90,7 +94,7 @@ setx THRONE_GO_PROXY https://your-trusted-go-proxy.example,direct
 - The builder copies Core sources into an isolated staging directory. It performs generation and compilation only inside that staging copy.
 - No AppVeyor service, API, or agent is used.
 
-To upgrade an existing SGuard builder from Go 1.26, replace `tools/Build-ThroneCore.ps1` with the updated script from this branch. Run `build-core.cmd --sguard` as usual. The launcher regenerates its temporary script and uses separate versioned toolchain directories. Keep the existing cache and system Go installation.
+When updating an existing builder, install the entire `tools` directory, including `generators`. Run `build-core.cmd --sguard` as usual. The launcher regenerates its temporary script and uses separate versioned toolchain directories. Keep the existing cache and system Go installation.
 
 For script validation without downloads or compilation:
 
@@ -98,6 +102,10 @@ For script validation without downloads or compilation:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-ThroneCore.ps1 -ValidateOnly
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-SGuard.ps1 -ValidateOnly
 ```
+
+To test the two pinned installs from a local module mirror with empty module caches, run
+`python tests/generator_modules.py --go <path-to-go.exe> --proxy tools/go-proxy`
+from this branch. The test also checks that Go rejects a modified archive.
 
 ## Exact Core source identity
 
@@ -110,7 +118,7 @@ The running Core returns these values in its identity handshake. `BUILD-INFO.txt
 uses the same captured values. If the selected checkout changes or its metadata
 cannot be read, the build stops rather than assigning the builder's commit.
 
-Update `tools/Build-ThroneCore.ps1` in the local builder, then run the usual
+Update the local builder's `tools` directory, then run the usual
 `build-core.cmd --sguard`. This requires a Core source branch containing the
 explicit buildidentity linker fields. App 1.4.14 already reads these fields and
 needs no source change for this correction. Rebuild Core, then package its new
