@@ -2,6 +2,11 @@
 
 ## Windows main Pool probing
 
+Windows sets the selected-member watch to 300 seconds. Failed dials and
+failed watch probes can request an immediate active sweep at most once per
+120 seconds. Initial checks, network changes, and explicit full rechecks
+for outage verification bypass this limit.
+
 For the main Healthy Round Robin selector configured with
 `http://www.gstatic.com/generate_204`, require HTTP 204 on a HEAD request.
 On failure, immediately try `http://cp.cloudflare.com/generate_204` through

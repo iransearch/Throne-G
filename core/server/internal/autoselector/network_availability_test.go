@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -89,6 +90,35 @@ func (o *countedRecoveryOutbound) DialContext(ctx context.Context, _ string, _ M
 	return &countedRecoveryConn{Conn: c, active: o.active}, nil
 }
 
+func TestFailureTriggeredRoundSpacing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &AutoSelector{kick: make(chan struct{}, 1)}
+		check := func(want bool) {
+			t.Helper()
+			s.requestRound()
+			select {
+			case <-s.kick:
+				if !want {
+					t.Fatal("failure triggered an extra sweep before 120 seconds")
+				}
+			default:
+				if want {
+					t.Fatal("failure did not trigger an eligible sweep")
+				}
+			}
+		}
+
+		check(true)
+		time.Sleep(5 * time.Second)
+		check(false)
+		time.Sleep(115*time.Second - time.Nanosecond)
+		check(false)
+		time.Sleep(time.Nanosecond)
+		check(true)
+		check(false)
+	})
+}
+
 func TestWanReturnSweepsImmediatelyPublishesFirstSuccessAndCoalesces(t *testing.T) {
 	s := availabilityFixture(t)
 	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
@@ -116,6 +146,8 @@ func TestWanReturnSweepsImmediatelyPublishesFirstSuccessAndCoalesces(t *testing.
 		}
 	}
 	s.evaluateLocked(time.Now())
+	// Network return must bypass the failure-triggered sweep limit.
+	s.lastKickAt = time.Now()
 	s.NetworkUnavailable()
 	s.runRound(true)
 	s.CheckOutbounds()
