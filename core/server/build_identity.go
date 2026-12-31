@@ -22,4 +22,5 @@ func populateBuildIdentity(out *gen.IsPrivilegedResponse) {
 	out.Architecture = proto.String(runtime.GOOS + "/" + runtime.GOARCH)
 	out.ProcessId = proto.Int32(int32(os.Getpid()))
 	out.GoVersion = proto.String(runtime.Version())
+	out.TransportContract = proto.String("irspeedy-mux-xmux-v1")
 }

@@ -8,6 +8,15 @@
 This is a core-only port onto the existing desktop layout, not a replacement
 with the upstream application's tree.
 
+## Windows MUX and XMUX transport update
+
+The Builder now resolves the Xray dependency to the [local source module](../xray/IRSPEEDY.md)
+based on the pin below. Keep `core/xray` alongside `core/server`. Regenerate
+`gen/libcore.proto` bindings as usual. The running Core must return
+`irspeedy-mux-xmux-v1` in field 9 of `IsPrivilegedResponse` for Windows 1.4.170.
+Refresh all packaged architecture variants together. The existing sing-box
+version, DNS policies and Healthy Round Robin remain unchanged.
+
 ## Core changes from beta.6 to 1.4.0
 
 The official tags differ under `core/` only in `go.mod` and `go.sum`.

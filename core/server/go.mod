@@ -32,7 +32,7 @@ require (
 	google.golang.org/grpc v1.84.0 // indirect
 )
 
-replace github.com/xtls/xray-core => github.com/throneproj/xray-core v1.251015.1-0.20261101081745-1c6eb7771c4d
+replace github.com/xtls/xray-core => ../xray
 
 replace github.com/sagernet/sing-box => github.com/throneproj/sing-box v1.11.16-0.20261105144313-6bc5c846150e
 

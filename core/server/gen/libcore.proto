@@ -251,6 +251,7 @@ message IsPrivilegedResponse {
   optional string architecture = 6;
   optional int32 process_id = 7;
   optional string go_version = 8;
+  optional string transport_contract = 9;
 }
 
 message GetDefaultInterfaceResponse {
