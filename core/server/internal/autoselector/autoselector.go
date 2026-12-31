@@ -66,9 +66,9 @@ const (
 	// interval on purpose: a broken exit that still accepts TCP produces no dial
 	// error at all, so nothing else would notice it until the next full round.
 	defaultAutoWatchInterval = 15 * time.Second
-	// Floor between two pulled-forward rounds. A member usually fails several
-	// dials in a row and each must not buy its own sweep.
-	minKickGap = 5 * time.Second
+	// Limit sweeps triggered by failed dials or watch probes. Explicit
+	// rechecks and network recovery remain independent of this timer.
+	minKickGap = 120 * time.Second
 
 	// A round of this many probes that all fail is suspicious enough to spend a
 	// connectivity check on; below it, the sampling ring absorbs the noise.
